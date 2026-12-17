@@ -15,6 +15,7 @@
 # limitations under the License.
 import time
 import logging
+import numpy as np
 
 from astropy.time import Time
 from tabulate import tabulate
@@ -149,7 +150,19 @@ def send_to_telegram(
         )
 
     elif survey == "lsst":
+        # get info in the alert package
         oid = alert["diaSource"]["diaObjectId"]
+        ra = np.round(alert['diaSource']['ra'],2)
+        dec = np.round(alert['diaSource']['dec'],2)
+        band = alert['diaSource']['band']
+
+        # calculate magnitude
+        flux = alert['diaSource']['psfFlux']
+        if flux > 0:
+            mag = np.round(31.4 - 2.5 * np.log10(flux), 2)
+        else:
+            mag = None
+            
         curve_png, status_code_curve = get_curve_lsst(
             alert,
             origin="alert",
@@ -160,8 +173,13 @@ def send_to_telegram(
         )
 
     text = f"""
-*Object ID*: [{oid}](https://{survey}.fink-portal.org/{oid})
+*Object ID*: `{oid}`
+*Fink Portal*: [{'link'}](https://{survey}.fink-portal.org/{oid})
 *Topic*: `{topic}`
+*ra*: `{ra}`
+*dec*: `{dec}`
+*last obs filter*:`{band}`
+*last obs mag*:`{mag}`
     """
 
     if status_code_curve != 200:
