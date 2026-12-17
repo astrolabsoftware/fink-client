@@ -155,6 +155,12 @@ def send_to_telegram(
         ra = np.round(alert['diaSource']['ra'],2)
         dec = np.round(alert['diaSource']['dec'],2)
         band = alert['diaSource']['band']
+        tns_type = alert['xm']['tns_type']
+        tns_name = alert['xm']['tns_fullname']
+        redshift = np.round(alert['xm']['tns_redshift'],2)
+        obs_time = Time(
+                    alert["diaSource"]["midpointMjdTai"], format="mjd", 
+                    scale="tai").utc.iso
 
         # calculate magnitude
         flux = alert['diaSource']['psfFlux']
@@ -178,8 +184,12 @@ def send_to_telegram(
 *Topic*: `{topic}`
 *ra*: `{ra}`
 *dec*: `{dec}`
+*time of last obs (UTC)*: `{obs_time}`
 *last obs filter*:`{band}`
 *last obs mag*:`{mag}`
+*TNS name*: `{tns_name}`
+*TNS type*: `{tns_type}`
+*TNS redshift*: `{redshift}`
     """
 
     if status_code_curve != 200:
