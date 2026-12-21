@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # Copyright 2019-2026 AstroLab Software
-# Author: Julien Peloton
+# Author: Julien Peloton and Emille Ishida
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -20,6 +20,10 @@ import numpy as np
 from astropy.time import Time
 from tabulate import tabulate
 
+import json
+import math
+from pathlib import Path
+
 from fink_client.consumer import extract_id_from_lsst
 from fink_client.avro_utils import write_alert
 
@@ -35,6 +39,52 @@ logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
 )
 _LOG = logging.getLogger(__name__)
+
+# keep record to show objects once per night
+SENT_TNS_FILE = Path("/media3/forbots/logs/telegram_sent_tns_snia.json")
+SENT_EARLY_FILE = Path("/media3/forbots/logs/telegram_sent_early_snia.json")
+KEEP_NIGHTS = 3  # nights to remember
+
+def already_sent(obj_id, mjd, topic):
+    """Check rather the object was sent tonight. Record if not.
+
+    Parameters
+    ----------
+    obj_id: str
+        diaSource.objectId
+    mjd: float
+        time of observation
+    topic: str
+        fink topic alert source
+
+    Returns
+    -------
+    bool
+        True if the object was already sent.
+    """
+    # Night label changes at 12:00 UTC (daytime in Chile)
+    night = math.floor(mjd - 0.5)
+    key = f"{obj_id}_{night}"
+
+    if topic == 'fink_early_snia_candidate_lsst':
+        SENT_FILE = SENT_EARLY_FILE
+    elif topic == 'fink_snia_in_tns_lsst':
+        SENT_FILE = SENT_TNS_FILE
+        
+    try:
+        sent = set(json.loads(SENT_FILE.read_text())) if SENT_FILE.exists() else set()
+    except Exception:
+        sent = set()
+
+    if key in sent:
+        return True
+
+    # Drop keys older than KEEP_NIGHTS, then add the new one
+    sent = {k for k in sent if int(k.rsplit("_", 1)[1]) >= night - KEEP_NIGHTS}
+    sent.add(key)
+    SENT_FILE.write_text(json.dumps(sorted(sent)))
+    
+    return False
 
 
 def display_alerts_as_table(survey, topic, alert) -> None:
@@ -150,6 +200,10 @@ def send_to_telegram(
         )
 
     elif survey == "lsst":
+        src = alert["diaSource"]
+        if already_sent(src["diaObjectId"], src["midpointMjdTai"], topic):
+            return
+        
         # get info in the alert package
         oid = alert["diaSource"]["diaObjectId"]
         ra = np.round(alert['diaSource']['ra'],2)
@@ -157,7 +211,12 @@ def send_to_telegram(
         band = alert['diaSource']['band']
         tns_type = alert['xm']['tns_type']
         tns_name = alert['xm']['tns_fullname']
-        redshift = np.round(alert['xm']['tns_redshift'],2)
+
+        if isinstance(alert['xm']['tns_redshift'], float):
+            redshift = np.round(alert['xm']['tns_redshift'],2)
+        else:
+            redshift = None
+            
         obs_time = Time(
                     alert["diaSource"]["midpointMjdTai"], format="mjd", 
                     scale="tai").utc.iso
@@ -179,18 +238,18 @@ def send_to_telegram(
         )
 
     text = f"""
-*Object ID*: `{oid}`
-*Fink Portal*: [{'link'}](https://{survey}.fink-portal.org/{oid})
-*Topic*: `{topic}`
-*ra*: `{ra}`
-*dec*: `{dec}`
-*time of last obs (UTC)*: `{obs_time}`
-*last obs filter*:`{band}`
-*last obs mag*:`{mag}`
-*TNS name*: `{tns_name}`
-*TNS type*: `{tns_type}`
-*TNS redshift*: `{redshift}`
-    """
+            *Object ID*: `{oid}`
+            *Fink Portal*: [{'link'}](https://{survey}.fink-portal.org/{oid})
+            *Topic*: `{topic}`
+            *ra*: `{ra}`
+            *dec*: `{dec}`
+            *time of last obs (UTC)*: `{obs_time}`
+            *last obs filter*:`{band}`
+            *last obs mag*:`{mag}`
+            *TNS name*: `{tns_name}`
+            *TNS type*: `{tns_type}`
+            *TNS redshift*: `{redshift}`
+             """
 
     if status_code_curve != 200:
         _LOG.warning(
