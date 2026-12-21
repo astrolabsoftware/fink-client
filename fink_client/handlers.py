@@ -43,6 +43,8 @@ _LOG = logging.getLogger(__name__)
 # keep record to show objects once per night
 SENT_TNS_FILE = Path("/media3/forbots/logs/telegram_sent_tns_snia.json")
 SENT_EARLY_FILE = Path("/media3/forbots/logs/telegram_sent_early_snia.json")
+SENT_HOSTLESS_FILE = Path("/media3/forbots/logs/telegram_sent_hostless.json")
+
 KEEP_NIGHTS = 3  # nights to remember
 
 def already_sent(obj_id, mjd, topic):
@@ -70,6 +72,8 @@ def already_sent(obj_id, mjd, topic):
         SENT_FILE = SENT_EARLY_FILE
     elif topic == 'fink_snia_in_tns_lsst':
         SENT_FILE = SENT_TNS_FILE
+    elif topic == 'fink_hostless_candidate_lsst':
+        SENT_FILE = SENT_HOSTLESS_FILE
         
     try:
         sent = set(json.loads(SENT_FILE.read_text())) if SENT_FILE.exists() else set()
@@ -192,6 +196,7 @@ def send_to_telegram(
         Name of the Telegram channel. Must start with @.
 
     """
+    print(f"send_to_telegram called: survey={survey}, topic={topic}")
     if survey == "ztf":
         oid = alert["objectId"]
         curve_png, status_code_curve = get_curve_ztf(alert, origin="alert")
@@ -211,6 +216,16 @@ def send_to_telegram(
         band = alert['diaSource']['band']
         tns_type = alert['xm']['tns_type']
         tns_name = alert['xm']['tns_fullname']
+
+        if isinstance(alert['clf']['earlySNIa_score'], float):
+            prob_earlysnia = np.round(alert['clf']['earlySNIa_score'],2)
+        else:
+            prob_earlysnia = None
+
+        if isinstance(alert['clf']['elephant_kstest_template'], float):
+            score_hostless = np.round(alert['clf']['elephant_kstest_template'], 2)
+        else:
+            score_hostless = None
 
         if isinstance(alert['xm']['tns_redshift'], float):
             redshift = np.round(alert['xm']['tns_redshift'],2)
@@ -237,7 +252,8 @@ def send_to_telegram(
             cutout=alert["cutoutScience"], gzipped=False
         )
 
-    text = f"""
+    if topic == 'fink_early_snia_candidate_lsst':
+        text = f"""
             *Object ID*: `{oid}`
             *Fink Portal*: [{'link'}](https://{survey}.fink-portal.org/{oid})
             *Topic*: `{topic}`
@@ -249,6 +265,34 @@ def send_to_telegram(
             *TNS name*: `{tns_name}`
             *TNS type*: `{tns_type}`
             *TNS redshift*: `{redshift}`
+            *prob early SNIa*:`{prob_earlysnia}`
+             """
+    elif topic == 'fink_snia_in_tns_lsst':
+        text = f"""
+            *Object ID*: `{oid}`
+            *Fink Portal*: [{'link'}](https://{survey}.fink-portal.org/{oid})
+            *Topic*: `{topic}`
+            *ra*: `{ra}`
+            *dec*: `{dec}`
+            *time of last obs (UTC)*: `{obs_time}`
+            *last obs filter*:`{band}`
+            *last obs mag*:`{mag}`
+            *TNS name*: `{tns_name}`
+            *TNS type*: `{tns_type}`
+            *TNS redshift*: `{redshift}`
+             """
+
+    elif topic == 'fink_hostless_candidate_lsst':
+        text = f"""
+            *Object ID*: `{oid}`
+            *Fink Portal*: [{'link'}](https://{survey}.fink-portal.org/{oid})
+            *Topic*: `{topic}`
+            *ra*: `{ra}`
+            *dec*: `{dec}`
+            *time of last obs (UTC)*: `{obs_time}`
+            *last obs filter*:`{band}`
+            *last obs mag*:`{mag}`
+            *score elephant template*: `{score_hostless}`
              """
 
     if status_code_curve != 200:
