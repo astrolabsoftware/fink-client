@@ -45,9 +45,12 @@ SENT_TNS_FILE = Path("/media3/forbots/logs/telegram_sent_tns_snia.json")
 SENT_EARLY_FILE = Path("/media3/forbots/logs/telegram_sent_early_snia.json")
 SENT_HOSTLESS_FILE = Path("/media3/forbots/logs/telegram_sent_hostless.json")
 
+
+SENT_EARLY_SLACK_FILE = Path("/media3/forbots/logs/slack_sent_early_snia.json")
+
 KEEP_NIGHTS = 3  # nights to remember
 
-def already_sent(obj_id, mjd, topic):
+def already_sent(obj_id, mjd, topic, app='telegram'):
     """Check rather the object was sent tonight. Record if not.
 
     Parameters
@@ -58,6 +61,8 @@ def already_sent(obj_id, mjd, topic):
         time of observation
     topic: str
         fink topic alert source
+    app: str (optional)
+        options are telegram or slack. Default is telegram.
 
     Returns
     -------
@@ -68,8 +73,10 @@ def already_sent(obj_id, mjd, topic):
     night = math.floor(mjd - 0.5)
     key = f"{obj_id}_{night}"
 
-    if topic == 'fink_early_snia_candidate_lsst':
+    if topic == 'fink_early_snia_candidate_lsst' and app == 'telegram':
         SENT_FILE = SENT_EARLY_FILE
+    elif topic == 'fink_early_snia_candidate_lsst' and app == 'slack':
+        SENT_FILE = SENT_EARLY_SLACK_FILE
     elif topic == 'fink_snia_in_tns_lsst':
         SENT_FILE = SENT_TNS_FILE
     elif topic == 'fink_hostless_candidate_lsst':
@@ -344,6 +351,40 @@ def send_to_slack(
 
     elif survey == "lsst":
         oid = alert["diaSource"]["diaObjectId"]
+
+        src = alert["diaSource"]
+        if already_sent(src["diaObjectId"], src["midpointMjdTai"], topic, app='slack'):
+            return
+        
+        # get info in the alert package
+        oid = alert["diaSource"]["diaObjectId"]
+        ra = np.round(alert['diaSource']['ra'],2)
+        dec = np.round(alert['diaSource']['dec'],2)
+        band = alert['diaSource']['band']
+        tns_type = alert['xm']['tns_type']
+        tns_name = alert['xm']['tns_fullname']
+
+        if isinstance(alert['clf']['earlySNIa_score'], float):
+            prob_earlysnia = np.round(alert['clf']['earlySNIa_score'],2)
+        else:
+            prob_earlysnia = None
+
+        if isinstance(alert['xm']['tns_redshift'], float):
+            redshift = np.round(alert['xm']['tns_redshift'],2)
+        else:
+            redshift = None
+            
+        obs_time = Time(
+                    alert["diaSource"]["midpointMjdTai"], format="mjd", 
+                    scale="tai").utc.iso
+
+        # calculate magnitude
+        flux = alert['diaSource']['psfFlux']
+        if flux > 0:
+            mag = np.round(31.4 - 2.5 * np.log10(flux), 2)
+        else:
+            mag = None        
+        
         curve_png, status_code_curve = get_curve_lsst(
             alert,
             origin="alert",
@@ -354,9 +395,19 @@ def send_to_slack(
         )
 
     text = f"""
-*Object ID*: https://{survey}.fink-portal.org/{oid}
-*Topic*: `{topic}`
-    """
+            *Object ID*: `{oid}`
+            *Fink Portal*: [{'link'}](https://{survey}.fink-portal.org/{oid})
+            *Topic*: `{topic}`
+            *ra*: `{ra}`
+            *dec*: `{dec}`
+            *time of last obs (UTC)*: `{obs_time}`
+            *last obs filter*:`{band}`
+            *last obs mag*:`{mag}`
+            *TNS name*: `{tns_name}`
+            *TNS type*: `{tns_type}`
+            *TNS redshift*: `{redshift}`
+            *prob early SNIa*:`{prob_earlysnia}`
+             """
 
     if status_code_curve != 200:
         _LOG.warning(
